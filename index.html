@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <title>SATD Reabastecimiento con IA + Dashboard</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <!-- Librerías -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdn.plotly.com/plotly-latest.min.js"></script>
+  <style>
+    :root{
+      --primary:#2563eb; --ok:#16a34a; --no:#dc2626; --bg:#f9fafb; --card:#ffffff;
+      --muted:#6b7280; --border:#e5e7eb;
+    }
+    body{margin:0;font-family:Segoe UI,Arial;background:var(--bg);color:#111;}
+    header{padding:20px;background:var(--primary);color:#fff;}
+    header h1{margin:0;font-size:24px;}
+    header p{margin:4px 0 0; opacity:.9;}
+    .container{max-width:1200px;margin:20px auto;padding:0 16px;}
+    .grid{display:grid;grid-template-columns:1fr 320px;gap:16px;}
+    @media (max-width:1100px){ .grid{grid-template-columns:1fr;} }
+    .card{background:var(--card);border-radius:12px;padding:16px;box-shadow:0 2px 6px rgba(0,0,0,.06);border:1px solid var(--border);}
+    .tools{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;}
+    .btn{padding:8px 12px;border-radius:8px;border:none;background:var(--primary);color:#fff;font-weight:600;cursor:pointer;}
+    .btn-outline{padding:8px 12px;border-radius:8px;border:1px solid var(--primary);background:#fff;color:var(--primary);font-weight:600;cursor:pointer;}
+    .btn-danger{padding:8px 12px;border-radius:8px;border:1px solid var(--no);background:#fff;color:var(--no);font-weight:600;cursor:pointer;}
+    table{width:100%;border-collapse:collapse;}
+    th,td{border-bottom:1px solid var(--border);padding:8px;font-size:13px;vertical-align:top;}
+    th{background:#f3f4f6;text-align:left;color:#374151;}
+    td input, td select{width:100%;padding:6px;border-radius:6px;border:1px solid var(--border);background:#fff;}
+    .pill{display:inline-block;padding:4px 8px;border-radius:999px;font-size:12px;margin-right:6px;border:1px solid var(--border);}
+    .ok{background:#dcfce7;color:var(--ok);}
+    .no{background:#fee2e2;color:var(--no);}
+    .explain{margin-top:8px;font-size:12px;color:var(--muted);white-space:pre-wrap;}
+    .kpis{display:flex;gap:16px;margin-bottom:16px;flex-wrap:wrap;}
+    .kpi{flex:1;min-width:220px;background:var(--card);border-radius:12px;padding:16px;box-shadow:0 2px 6px rgba(0,0,0,.06);border:1px solid var(--border);}
+    .kpi h3{margin:0;font-size:14px;color:var(--muted);}
+    .kpi p{margin:6px 0 0;font-size:28px;font-weight:700;}
+    .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px;}
+    .cardProduct h3{margin:0 0 6px;}
+    .decisionText{font-size:16px;font-weight:700;margin-top:6px;}
+    .okText{color:var(--ok);}
+    .noText{color:var(--no);}
+    .assistant-steps ol{margin:0 0 8px 18px;}
+    .assistant-steps li{margin-bottom:6px;}
+    .muted{color:var(--muted);font-size:12px;}
+    .charts .card{margin-top:12px;}
+  </style>
+</head>
+<body>
+<header>
+  <h1>SATD de reabastecimiento con IA</h1>
+  <p>Vista operativa + Dashboard estilo Power BI en una sola página</p>
+</header>
+
+<div class="container grid">
+  <!-- Vista operativa (izquierda) -->
+  <div>
+    <div class="card">
+      <div class="tools">
+        <button class="btn" onclick="agregarFila()">Agregar producto</button>
+        <button class="btn-outline" onclick="calcularTodos()">Calcular todos</button>
+        <button class="btn-outline" onclick="guardar()">Guardar (local)</button>
+        <button class="btn-outline" onclick="cargar()">Cargar (local)</button>
+        <button class="btn-outline" onclick="exportarCSV()">Exportar CSV</button>
+        <button class="btn-outline" onclick="exportarExcel()">Exportar Excel</button>
+        <label class="btn-outline">Importar Excel
+          <input type="file" id="excelFile" accept=".xlsx,.xls" onchange="importarExcel(event)" style="display:none;">
+        </label>
+        <label class="btn-outline">Importar CSV
+          <input type="file" id="csvFile" accept=".csv" onchange="importarCSV(event)" style="display:none;">
+        </label>
+        <button class="btn-outline" onclick="descargarMuestra()">Descargar Excel muestra</button>
+      </div>
+
+      <table id="tabla">
+        <thead>
+          <tr>
+            <th>Producto</th>
+            <th>Inventario</th>
+            <th>Ventas/día</th>
+            <th>Entrega (d)</th>
+            <th>Mínimo</th>
+            <th>Estacionalidad</th>
+            <th>Tendencia</th>
+            <th>Promo</th>
+            <th>Decisión</th>
+            <th>Explicación</th>
+            <th>Acciones</th>
+          </tr>
+        </thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+
+    <!-- Parámetros -->
+    <div class="card">
+      <h3 style="margin:0 0 8px;">Parámetros</h3>
+      <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;">
+        <div>
+          <label class="muted">Factor estacional (alta)</label>
+          <input id="fAlta" type="number" step="0.05" value="1.20" />
+        </div>
+        <div>
+          <label class="muted">Factor tendencia (subiendo)</label>
+          <input id="fSube" type="number" step="0.05" value="1.10" />
+        </div>
+        <div>
+          <label class="muted">Factor promoción</label>
+          <input id="fPromo" type="number" step="0.05" value="1.10" />
+        </div>
+        <div>
+          <label class="muted">Uso IA backend</label>
+          <select id="useAPI">
+            <option value="no">No</option>
+            <option value="si">Sí</option>
+          </select>
+        </div>
+      </div>
+      <p class="muted" id="resumenGlobal" style="margin-top:8px;">Sin cálculos aún.</p>
+    </div>
+
+    <!-- Dashboard estilo Power BI -->
+    <div class="kpis">
+      <div class="kpi"><h3>Productos en riesgo</h3><p id="kpiRiesgo">0</p></div>
+      <div class="kpi"><h3>Pedidos recomendados</h3><p id="kpiPedidos">0</p></div>
+      <div class="kpi"><h3>No pedidos</h3><p id="kpiNoPedidos">0</p></div>
+    </div>
+
+    <div class="cards" id="cards"></div>
+
+    <div class="charts">
+      <div class="card"><h3>Distribución de decisiones</h3><canvas id="graficoPedidos"></canvas></div>
+      <div class="card"><h3>Inventario vs Ventas proyectadas</h3><div id="graficoInventario"></div></div>
+    </div>
+  </div>
+
+  <!-- Asistente y alertas (derecha) -->
+  <aside>
+    <div class="card">
+      <h2 style="margin:0 0 8px;">Asistente SATD</h2>
+      <div class="assistant-steps">
+        <ol>
+          <li>Descarga el Excel de muestra.</li>
+          <li>Llena tus productos con inventario y ventas.</li>
+          <li>Importa el archivo (Excel o CSV).</li>
+          <li>Haz clic en <b>Calcular todos</b> para ver decisiones y dashboard.</li>
+        </ol>
+      </div>
+      <p class="muted">Tip: Ajusta estacionalidad, tendencia y promoción según tu negocio.</p>
+    </div>
+    <div class="card">
+      <h2 style="margin:0 0 8px;">Alertas</h2>
+      <div id="alertas" class="explain">Sin alertas.</div>
+    </div>
+  </aside>
+</div>
+
+<footer style="text-align:center;padding:18px;color:var(--muted);font-size:12px;">
+  Xalapa, VER — Lista para publicar en Google Sites, GitHub Pages o Netlify
+</footer>
+
+<script>
+let chartPedidos = null;
+
+// Factores
+function factoresEstacionales(season,fAlta){
+  const fMedia = 1 + (fAlta - 1) * 0.5;
+  const fBaja = 1 - (fAlta - 1) * 0.5;
+  if(season==='alta') return fAlta;
+  if(season==='media') return fMedia;
+  return fBaja;
+}
+function factorTendencia(trend,fSube){
+  if(trend==='subiendo') return fSube;
+  if(trend==='estable') return 1.00;
+  return 0.90;
+}
+function factorPromocion(promo,fPromo){
+  return promo==='si' ? fPromo : 1.00;
+}
+
+// Tabla
+function agregarFila(d={}){
+  const tb=document.getElementById('tbody');
+  const tr=document.createElement('tr');
+  tr.innerHTML=`<td><input value="${d.producto||''}" placeholder="Ej. Leche 1L"></td>
+  <td><input type="number" step="1" min="0" value="${d.inv??''}"></td>
+  <td><input type="number" step="0.1" min="0" value="${d.vpd??''}"></td>
+  <td><input type="number" step="1" min="0" value="${d.lead??''}"></td>
+  <td><input type="number" step="1" min="0" value="${d.minInv??''}"></td>
+  <td>
+    <select>
+      <option value="alta" ${d.season==='alta'?'selected':''}>Alta</option>
+      <option value="media" ${d.season==='media'?'selected':''}>Media</option>
+      <option value="baja" ${d.season==='baja'?'selected':''}>Baja</option>
+    </select>
+  </td>
+  <td>
+    <select>
+      <option value="subiendo" ${d.trend==='subiendo'?'selected':''}>Subiendo</option>
+      <option value="estable" ${d.trend==='estable'?'selected':''}>Estable</option>
+      <option value="bajando" ${d.trend==='bajando'?'selected':''}>Bajando</option>
+    </select>
+  </td>
+  <td>
+    <select>
+      <option value="no" ${d.promo==='no'?'selected':''}>No</option>
+      <option value="si" ${d.promo==='si'?'selected':''}>Sí</option>
+    </select>
+  </td>
+  <td class="pill"></td>
+  <td><div class="explain"></div></td>
+  <td>
+    <button class="btn-outline" onclick="calcularFila(this)">Calcular</button>
+    <button class="btn-danger" onclick="eliminarFila(this)">Eliminar</button>
+  </td>`;
+  tb.appendChild(tr);
+}
+function eliminarFila(btn){
+  const tr = btn.closest('tr');
+  tr.remove();
+  actualizarAlertasYResumen();
+  renderDashboard();
+}
+function leerFila(tr){
+  const t=tr.querySelectorAll('td');
+  return {
+    producto:(t[0].querySelector('input').value||'').trim() || 'Producto',
+    inv:parseFloat(t[1].querySelector('input').value||'0'),
+    vpd:parseFloat(t[2].querySelector('input').value||'0'),
+    lead:parseFloat(t[3].querySelector('input').value||'0'),
+    minInv:parseFloat(t[4].querySelector('input').value||'0'),
+    season:t[5].querySelector('select').value,
+    trend:t[6].querySelector('select').value,
+    promo:t[7].querySelector('select').value
+  };
+}
+function escribirResultado(tr,decision,ruta,invBajo){
+  const pill=tr.querySelector('td:nth-child(9)');
+  const explain=tr.querySelector('.explain');
+  pill.className='pill '+(decision==='HACER PEDIDO'?'ok':'no');
+  pill.textContent=decision+(invBajo?' (Inventario bajo)':'');
+  explain.textContent=ruta.join('\n');
+}
+
+// Cálculo por fila
+async function calcularFila(btn){
+  const tr = btn.closest('tr');
+  const {producto, inv, vpd, lead, minInv, season, trend, promo} = leerFila(tr);
+  if(inv<0 || vpd<0 || lead<0){ alert('Valores no pueden ser negativos.'); return; }
+  if(!isFinite(inv) || !isFinite(vpd) || !isFinite(lead)){ alert('Completa inventario, ventas/día y entrega.'); return; }
+
+  const fAlta = parseFloat(document.getElementById('fAlta').value || '1.20');
+  const fSube = parseFloat(document.getElementById('fSube').value || '1.10');
+  const fPromo = parseFloat(document.getElementById('fPromo').value || '1.10');
+
+  const ventasPeriodo = vpd * lead;
+  const fSeason = factoresEstacionales(season, fAlta);
+  const fTrend = factorTendencia(trend, fSube);
+  const fProm  = factorPromocion(promo, fPromo);
+  const ventasAjustadas = ventasPeriodo * fSeason * fTrend * fProm;
+
+  let decision = (inv <= ventasAjustadas) ? 'HACER PEDIDO' : 'NO HACER PEDIDO';
+  const invBajo = minInv > 0 && inv < minInv;
+
+  const ruta = [];
+  ruta.push(`📦 Inventario: ${inv}`);
+  ruta.push(`📈 Ventas proyectadas ajustadas: ${ventasAjustadas.toFixed(2)} (vpd×lead × factores)`);
+  ruta.push(decision==='HACER PEDIDO' ? '✅ Se recomienda pedir ahora' : '❌ No es necesario pedir');
+  if(invBajo) ruta.push(`⚠️ Inventario bajo: inv (${inv}) < mínimo (${minInv})`);
+  if(season==='alta' && (trend==='subiendo' || promo==='si')) ruta.push('🟡 Temporada alta con demanda en subida/promoción → aumentar cantidad sugerida');
+
+  escribirResultado(tr, decision, ruta, invBajo);
+}
+
+// Calcular todos
+async function calcularTodos(){
+  const filas = Array.from(document.querySelectorAll('#tbody tr'));
+  for(const tr of filas){
+    const btn = tr.querySelector('button');
+    await calcularFila(btn);
+  }
+  actualizarAlertasYResumen();
+  renderDashboard();
+}
+
+// Guardar / Cargar
+function guardar(){
+  const filas = Array.from(document.querySelectorAll('#tbody tr')).map(tr=>{
+    const {producto, inv, vpd, lead, minInv, season, trend, promo} = leerFila(tr);
+    return {producto, inv, vpd, lead, minInv, season, trend, promo};
+  });
+  localStorage.setItem('satdProductos', JSON.stringify(filas));
+  alert('Guardado en este navegador.');
+}
+function cargar(){
+  const data = JSON.parse(localStorage.getItem('satdProductos')||'[]');
+  document.getElementById('tbody').innerHTML = '';
+  data.forEach(d=>agregarFila(d));
+  actualizarAlertasYResumen();
+  renderDashboard();
+}
+
+// Exportar
+function exportarCSV(){
+  const filas = Array.from(document.querySelectorAll('#tbody tr')).map(tr=>{
+    const {producto, inv, vpd, lead, minInv, season, trend, promo} = leerFila(tr);
+    const decision = tr.querySelector('td:nth-child(9)').textContent || '';
+    return {producto, inv, vpd, lead, minInv, season, trend, promo, decision};
+  });
+  const cols = ['producto','inv','vpd','lead','minInv','season','trend','promo','decision'];
+  const csv = [cols.join(',')]
+    .concat(filas.map(f=>cols.map(c=>String(f[c]).replace(/,/g,';')).join(',')))
+    .join('\n');
+  const blob = new Blob([csv], {type:'text/csv;charset=utf-8;'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'satd_reabastecimiento.csv';
+  a.click();
+}
+function exportarExcel(){
+  const filas = Array.from(document.querySelectorAll('#tbody tr')).map(tr=>{
+    const {producto, inv, vpd, lead, minInv, season, trend, promo} = leerFila(tr);
+    const decision = tr.querySelector('td:nth-child(9)').textContent || '';
+    return {
+      Producto: producto, Inventario: inv, VentasDia: vpd, EntregaDias: lead,
+      Minimo: minInv, Estacionalidad: season, Tendencia: trend, Promocion: promo,
+      Decision: decision
+    };
+  });
+  const ws = XLSX.utils.json_to_sheet(filas);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'SATD');
+  XLSX.writeFile(wb, 'satd_reabastecimiento.xlsx');
+}
+
+// Importar
+function importarExcel(event){
+  const file = event.target.files[0];
+  if(!file){ return; }
+  const reader = new FileReader();
+  reader.onload = function(e){
+    const data = new Uint8Array(e.target.result);
+    const workbook = XLSX.read(data, {type:'array'});
+    const sheet = workbook.Sheets[workbook.SheetNames[0]];
+    const rows = XLSX.utils.sheet_to_json(sheet);
+    document.getElementById('tbody').innerHTML = '';
+    rows.forEach(r=>{
+      agregarFila({
+        producto:r.Producto,
+        inv:r.Inventario,
+        vpd:r.VentasDia,
+        lead:r.EntregaDias,
+        minInv:r.Minimo,
+        season:r.Estacionalidad,
+        trend:r.Tendencia,
+        promo:r.Promocion
+      });
+    });
+    actualizarAlertasYResumen();
+    renderDashboard();
+  };
+  reader.readAsArrayBuffer(file);
+}
+function importarCSV(event){
+  const file = event.target.files[0];
+  if(!file){ return; }
+  const reader = new FileReader();
+  reader.onload = function(e){
+    const text = e.target.result;
+    const rows = text.split('\n').map(r=>r.trim()).filter(r=>r);
+    const headers = rows[0].split(',');
+    const idx = (name)=>headers.indexOf(name);
+    document.getElementById('tbody').innerHTML = '';
+    for(let i=1;i<rows.length;i++){
+      const cols = rows[i].split(',');
+      agregarFila({
+        producto: cols[idx('producto')] || cols[idx('Producto')],
+        inv: parseFloat(cols[idx('inv')] || cols[idx('Inventario')] || '0'),
+        vpd: parseFloat(cols[idx('vpd')] || cols[idx('VentasDia')] || '0'),
+        lead: parseFloat(cols[idx('lead')] || cols[idx('EntregaDias')] || '0'),
+        minInv: parseFloat(cols[idx('minInv')] || cols[idx('Minimo')] || '0'),
+        season: (cols[idx('season')] || cols[idx('Estacionalidad')] || 'alta').trim(),
+        trend: (cols[idx('trend')] || cols[idx('Tendencia')] || 'subiendo').trim(),
+        promo: (cols[idx('promo')] || cols[idx('Promocion')] || 'no').trim()
+      });
+    }
+    actualizarAlertasYResumen();
+    renderDashboard();
+  };
+  reader.readAsText(file);
+}
+
+// Muestra Excel
+function descargarMuestra(){
+  const datos = [
+    {Producto:'Leche 1L', Inventario:45, VentasDia:12, EntregaDias:3, Minimo:24, Estacionalidad:'alta', Tendencia:'subiendo', Promocion:'no'},
+    {Producto:'Pan integral', Inventario:30, VentasDia:8, EntregaDias:2, Minimo:15, Estacionalidad:'baja', Tendencia:'estable', Promocion:'no'},
+    {Producto:'Refresco 2L', Inventario:60, VentasDia:20, EntregaDias:4, Minimo:40, Estacionalidad:'alta', Tendencia:'subiendo', Promocion:'si'},
+    {Producto:'Arroz 1kg', Inventario:80, VentasDia:5, EntregaDias:5, Minimo:20, Estacionalidad:'media', Tendencia:'bajando', Promocion:'no'}
+  ];
+  const ws = XLSX.utils.json_to_sheet(datos);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Productos');
+  XLSX.writeFile(wb, 'muestra_satd.xlsx');
+}
+
+// Alertas + resumen global
+function actualizarAlertasYResumen(){
+  const filas = Array.from(document.querySelectorAll('#tbody tr'));
+  if(filas.length === 0){
+    document.getElementById('alertas').textContent = 'Sin alertas.';
+    document.getElementById('resumenGlobal').textContent = 'Sin cálculos aún.';
+    return;
+  }
+  let pedir = 0, noPedir = 0, bajos = 0;
+  const detalles = [];
+  for(const tr of filas){
+    const decisionText = tr.querySelector('td:nth-child(9)').textContent || '';
+    const {producto, inv, minInv} = leerFila(tr);
+    if(decisionText.includes('HACER PEDIDO')) pedir++;
+    else if(decisionText.includes('NO HACER PEDIDO')) noPedir++;
+    if(minInv>0 && inv < minInv){
+      bajos++;
+      detalles.push(`Inventario bajo: ${producto} (inv ${inv} < min ${minInv})`);
+    }
+  }
+  document.getElementById('alertas').textContent = detalles.length ? detalles.join('\n') : 'Sin alertas.';
+  document.getElementById('resumenGlobal').textContent = `Resumen: HACER PEDIDO=${pedir}, NO HACER PEDIDO=${noPedir}, Inventarios bajos=${bajos}`;
+}
+
+// Dashboard: tarjetas y gráficos
+function renderDashboard(){
+  const cont=document.getElementById('cards');
+  cont.innerHTML='';
+  const filas = Array.from(document.querySelectorAll('#tbody tr'));
+  let pedir=0, noPedir=0, riesgo=0;
+
+  const nombres=[], inventarios=[], ventasBase=[];
+  filas.forEach(tr=>{
+    const {producto, inv, vpd, lead, minInv} = leerFila(tr);
+    const ventasProy = vpd * lead;
+    const decisionText = tr.querySelector('td:nth-child(9)').textContent || '';
+    const invBajo = minInv>0 && inv<minInv;
+    if(decisionText.includes('HACER PEDIDO')) pedir++; else noPedir++;
+    if(invBajo) riesgo++;
+
+    // Tarjeta por producto
+    const card=document.createElement('div');
+    card.className='card cardProduct';
+    card.innerHTML = `
+      <h3>${producto}</h3>
+      <p>📦 Inventario: <b>${inv}</b></p>
+      <p>📈 Ventas proyectadas (vpd×lead): <b>${ventasProy.toFixed(2)}</b></p>
+      <p class="decisionText ${decisionText.includes('HACER')?'okText':'noText'}">${decisionText||'Sin calcular'}</p>
+      <div class="explain">${invBajo?'⚠️ Inventario bajo':''}</div>
+    `;
+    cont.appendChild(card);
+
+    // Datos para gráficas
+    nombres.push(producto);
+    inventarios.push(inv);
+    ventasBase.push(ventasProy);
+  });
+
+  // KPIs
+  document.getElementById('kpiRiesgo').textContent = riesgo;
+  document.getElementById('kpiPedidos').textContent = pedir;
+  document.getElementById('kpiNoPedidos').textContent = noPedir;
+
+  // Pastel decisiones (Chart.js)
+  const ctx = document.getElementById('graficoPedidos').getContext('2d');
+  if(chartPedidos) chartPedidos.destroy();
+  chartPedidos = new Chart(ctx, {
+    type: 'doughnut',
+    data: {
+      labels: ['Hacer pedido','No hacer pedido'],
+      datasets: [{ data: [pedir, noPedir], backgroundColor: ['#16a34a','#dc2626'] }]
+    },
+    options: { plugins:{ legend:{ position:'bottom' } }, responsive:true }
+  });
+
+  // Barras horizontales inventario vs ventas (Plotly)
+  const trace1 = { x:inventarios, y:nombres, type:'bar', orientation:'h', name:'Inventario', marker:{color:'#2563eb'} };
+  const trace2 = { x:ventasBase, y:nombres, type:'bar', orientation:'h', name:'Ventas proyectadas', marker:{color:'#10b981'} };
+  const layout = { barmode:'group', margin:{l:120,r:20,t:10,b:40}, paper_bgcolor:'#ffffff', plot_bgcolor:'#ffffff', font:{color:'#111'} };
+  Plotly.newPlot('graficoInventario', [trace1, trace2], layout);
+}
+
+// Demo inicial
+(function demo(){
+  const ejemplo = [
+    {producto:'Leche 1L', inv:45, vpd:12, lead:3, minInv:24, season:'alta', trend:'subiendo', promo:'no'},
+    {producto:'Pan integral', inv:30, vpd:8, lead:2, minInv:15, season:'baja', trend:'estable', promo:'no'},
+    {producto:'Refresco 2L', inv:60, vpd:20, lead:4, minInv:40, season:'alta', trend:'subiendo', promo:'si'},
+    {producto:'Arroz 1kg', inv:80, vpd:5, lead:5, minInv:20, season:'media', trend:'bajando', promo:'no'}
+  ];
+  ejemplo.forEach(d=>agregarFila(d));
+  // Calcula y renderiza dashboard inicial
+  calcularTodos();
+})();
+</script>
+</body>
+</html>
